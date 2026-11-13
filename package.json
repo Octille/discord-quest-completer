@@ -1,0 +1,16 @@
+{
+  "name": "discord-quest-cli",
+  "version": "1.0.0",
+  "description": "Auto-complete Discord PLAY_ON_DESKTOP quests via Electron DevTools protocol",
+  "type": "module",
+  "bin": {
+    "discord-quest": "./src/index.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "dependencies": {}
+}
