@@ -49,7 +49,21 @@ The interface updates automatically while the tool is running. Completed quests 
 
 ### 1. Enable Discord's remote debugging port
 
-The tool needs access to Discord's built-in debugging interface. To enable it, Discord must be launched with the following argument:
+**You can usually skip this step.** If Discord isn't running in debug mode when you start the tool, it asks you to press **Enter** and then closes and reopens Discord in debug mode for you:
+
+```text
+⚠  Discord is open, but not in debug mode.
+
+   This tool talks to Discord through its debug port, so Discord
+   needs to be started with a special option. It can do that for you.
+
+▶  Press Enter to restart Discord in debug mode
+   Discord will close and reopen by itself. Nothing else to do.
+```
+
+Press **Q** or **Ctrl+C** at this prompt to quit without touching Discord. Automatic restart supports Discord, Discord PTB and Discord Canary on Windows, macOS and Linux (including Flatpak).
+
+To set it up manually instead, Discord must be launched with the following argument:
 
 ```text
 --remote-debugging-port=1337
@@ -176,8 +190,8 @@ discord-quest
 The standalone executables are built with [Deno](https://deno.com/)'s `deno compile`, which bundles the source and a runtime into a single file. Deno can cross-compile, so both builds can be produced from one machine:
 
 ```bash
-deno compile --allow-net --allow-env --allow-sys --target x86_64-pc-windows-msvc -o dist/discord-quest.exe src/index.js
-deno compile --allow-net --allow-env --allow-sys --target aarch64-apple-darwin -o dist/discord-quest-macos-arm64 src/index.js
+deno compile --allow-net --allow-env --allow-sys --allow-run --allow-read --target x86_64-pc-windows-msvc -o dist/discord-quest.exe src/index.js
+deno compile --allow-net --allow-env --allow-sys --allow-run --allow-read --target aarch64-apple-darwin -o dist/discord-quest-macos-arm64 src/index.js
 ```
 
 ## How it works
@@ -186,7 +200,7 @@ The tool communicates directly with Discord's Electron debugging interface.
 
 Here's what happens when you start it:
 
-1. **Connects to Discord** — Checks several common debugging ports to find your running Discord instance.
+1. **Connects to Discord** — Checks several common debugging ports to find your running Discord instance. If none is open, it offers to restart Discord with `--remote-debugging-port=1337`.
 2. **Finds the Discord window** — Identifies the correct renderer process to communicate with.
 3. **Establishes a connection** — Opens a WebSocket connection using Chrome DevTools Protocol (CDP).
 4. **Waits for Discord to load** — Checks that Discord's internal application modules are available.
@@ -209,7 +223,9 @@ The terminal reads these updates and displays them in real time.
 
 | Problem | What to check |
 |---|---|
-| `Discord debug port not found` | Make sure Discord was launched with `--remote-debugging-port=1337`. |
+| `Discord debug port not found` | Run the tool from a terminal and press Enter when it offers to restart Discord, or launch Discord manually with `--remote-debugging-port=1337`. |
+| `...debug port never opened` | Discord restarted but ignored the debug option. Some newer Discord builds may not support it. |
+| `Could not close Discord` | Quit Discord from the system tray (Windows) or menu bar (macOS) and run the tool again. |
 | `Could not find Discord renderer page` | Discord may still be starting. Wait a few seconds and try again. |
 | `Missing Discord internals: QuestsStore` | Discord may have updated its internal modules. Check for compatibility issues or report the problem. |
 | `No PLAY_ON_DESKTOP quests found` | Make sure you have an active desktop quest available on your account. |

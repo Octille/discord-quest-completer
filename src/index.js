@@ -17,10 +17,14 @@ import {
 
 import { buildPayload, POLL_EXPR, PROBE_EXPR } from './payload.js';
 
+import { findDiscordInstall, isDiscordRunning, closeDiscord } from './launcher.js';
+
 
 const POLL_INTERVAL_MS  = 1200;
 const PROBE_TIMEOUT_MS  = 10_000;
 const QUEST_TIMEOUT_MS  = 22 * 60 * 1000;
+const RESTART_TIMEOUT_MS = 90_000;
+const VERSION = 'v1.1.0';
 
 
 const state = {
@@ -34,6 +38,10 @@ const state = {
   startTime:   Date.now(),
   logLines:    [],
   payloadFinished: false,
+  install:     null,
+  discordRunning: false,
+  restartStep: '',
+  restarted:   false,
 };
 
 
@@ -134,7 +142,7 @@ function buildFrame(cols, rows) {
 
 function renderHeader(W) {
   const titleText   = '◈  Discord Quest Completer';
-  const versionText = 'v1.0.0';
+  const versionText = VERSION;
   const title   = `${ansi.bold}${ansi.blurple}${titleText}${ansi.reset}`;
   const version = c.gray(versionText);
   const gap = Math.max(1, W - 4 - titleText.length - versionText.length);
@@ -167,6 +175,34 @@ function renderConnection() {
     case 'done': {
       const portBadge = badge(':' + state.port, ansi.blurpleBg);
       lines.push(`  ${icon.ok()}  ${c.green('Connected')}  ${portBadge}  ${c.gray(state.target?.title || 'Discord')}`);
+      break;
+    }
+    case 'needs-restart': {
+      const name = state.install?.name || 'Discord';
+      if (state.discordRunning) {
+        lines.push(`  ${icon.warn()}  ${c.yellow(name + ' is open, but not in debug mode.')}`);
+      } else {
+        lines.push(`  ${icon.warn()}  ${c.yellow(name + " isn't running.")}`);
+      }
+      lines.push('');
+      lines.push(`     ${c.gray('This tool talks to Discord through its debug port, so Discord')}`);
+      lines.push(`     ${c.gray('needs to be started with a special option. It can do that for you.')}`);
+      lines.push('');
+      const action = state.discordRunning
+        ? 'Press Enter to restart ' + name + ' in debug mode'
+        : 'Press Enter to start ' + name + ' in debug mode';
+      lines.push(`  ${ansi.bold}${ansi.blurple}▶${ansi.reset}  ${ansi.bold}${action}${ansi.reset}`);
+      if (state.discordRunning) {
+        lines.push(`     ${c.gray('Discord will close and reopen by itself. Nothing else to do.')}`);
+      } else {
+        lines.push(`     ${c.gray('Discord will open by itself. Nothing else to do.')}`);
+      }
+      break;
+    }
+    case 'restarting': {
+      const spin = spinChar();
+      lines.push(`  ${ansi.blurple}${spin}${ansi.reset}  ${state.restartStep}`);
+      lines.push(`     ${c.gray('This can take up to a minute if Discord needs to update.')}`);
       break;
     }
     case 'error': {
@@ -257,6 +293,12 @@ function renderFooter() {
   if (state.phase === 'error') {
     return `  ${icon.info()}  ${c.gray('Press Ctrl+C to exit.')}`;
   }
+  if (state.phase === 'needs-restart') {
+    return `  ${icon.info()}  ${c.gray('Enter: continue   ·   Q or Ctrl+C: quit')}`;
+  }
+  if (state.phase === 'restarting') {
+    return `  ${icon.info()}  ${c.gray('Please wait…  Ctrl+C to abort.')}`;
+  }
   return `  ${icon.info()}  ${c.gray('Running… Keep this window open.  Ctrl+C to abort.')}`;
 }
 
@@ -331,33 +373,60 @@ async function main() {
 
 
   state.phase = 'connecting';
-  const port = await findDiscordDebugPort();
+  let port = await findDiscordDebugPort();
 
   if (!port) {
-    state.phase = 'error';
-    state.error = 'Discord debug port not found.';
-    log(`${icon.err()} No debug port found`);
-    await sleep(1500);
-    exitScreen(buildSummary());
-    return;
+    log(`${icon.warn()} No debug port found`);
+    const result = await offerRestart();
+    if (result === 'quit') {
+      exitScreen([
+        '',
+        `  ${ansi.bold}${ansi.blurple}◈  Discord Quest Completer${ansi.reset}`,
+        '',
+        `  ${icon.info()}  ${c.gray('Cancelled. Nothing was changed.')}`,
+        '',
+      ]);
+      return;
+    }
+    if (!result) {
+      state.phase = 'error';
+      state.error ||= 'Discord debug port not found.';
+      log(`${icon.err()} ${state.error}`);
+      await sleep(1500);
+      exitScreen(buildSummary());
+      return;
+    }
+    port = result;
+    state.phase = 'connecting';
   }
 
   state.port = port;
   log(`${icon.ok()} Found Discord on port ${port}`);
 
-  let targets;
-  try {
-    targets = await listTargets(port);
-  } catch (e) {
-    state.phase = 'error';
-    state.error = 'Could not list targets: ' + e.message;
-    log(`${icon.err()} ${state.error}`);
-    await sleep(1500);
-    exitScreen(buildSummary());
-    return;
+  // Right after a restart Discord may only show its splash/updater window,
+  // so keep looking for the main app window for a while.
+  const targetDeadline = Date.now() + (state.restarted ? 60_000 : 0);
+  let target = null;
+  while (true) {
+    let targets;
+    try {
+      targets = await listTargets(port);
+    } catch (e) {
+      if (Date.now() < targetDeadline) { await sleep(1000); continue; }
+      state.phase = 'error';
+      state.error = 'Could not list targets: ' + e.message;
+      log(`${icon.err()} ${state.error}`);
+      await sleep(1500);
+      exitScreen(buildSummary());
+      return;
+    }
+    target = pickTarget(targets);
+    const url = (target?.url || '').toLowerCase();
+    const isMainApp = url.includes('discord.com') || url.includes('discordapp.com');
+    if ((target && isMainApp) || Date.now() >= targetDeadline) break;
+    await sleep(1000);
   }
 
-  const target = pickTarget(targets);
   if (!target) {
     state.phase = 'error';
     state.error = 'Could not find Discord renderer page.';
@@ -392,7 +461,8 @@ async function main() {
   const probeStart = Date.now();
   let discordReady = false;
 
-  while (Date.now() - probeStart < PROBE_TIMEOUT_MS) {
+  const probeTimeout = state.restarted ? 60_000 : PROBE_TIMEOUT_MS;
+  while (Date.now() - probeStart < probeTimeout) {
     try {
       const status = await evaluate(session, PROBE_EXPR);
       if (status === 'ready') { discordReady = true; break; }
@@ -402,7 +472,7 @@ async function main() {
 
   if (!discordReady) {
     state.phase = 'error';
-    state.error = 'Discord did not finish loading within 10 seconds.';
+    state.error = `Discord did not finish loading within ${probeTimeout / 1000} seconds.`;
     log(`${icon.err()} ${state.error}`);
     session.close();
     await sleep(1500);
@@ -546,16 +616,113 @@ function handleEvent(ev) {
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
 
+/**
+ * Ask the user to (re)start Discord in debug mode and do it for them.
+ * Returns the debug port, 'quit' if the user declined, or null on failure.
+ */
+async function offerRestart() {
+  const install = findDiscordInstall();
+  if (!install) {
+    state.error = 'Discord debug port not found, and Discord could not be found to start it automatically.';
+    return null;
+  }
+  if (!process.stdin.isTTY) return null;
+
+  state.install = install;
+  state.discordRunning = await isDiscordRunning(install);
+  state.phase = 'needs-restart';
+
+  const key = await waitForKey();
+  if (key !== 'enter') return 'quit';
+
+  state.phase = 'restarting';
+
+  if (state.discordRunning) {
+    state.restartStep = `Closing ${install.name}…`;
+    log(`${icon.info()} Closing ${install.name}`);
+    const closed = await closeDiscord(install);
+    if (!closed) {
+      state.error = `Could not close ${install.name}. Quit it from the system tray / menu bar and run this again.`;
+      return null;
+    }
+    await sleep(1000);
+  }
+
+  state.restartStep = `Starting ${install.name} in debug mode…`;
+  log(`${icon.info()} Starting ${install.name} in debug mode`);
+  try {
+    install.launch();
+  } catch (e) {
+    state.error = `Could not start ${install.name}: ${e.message}`;
+    return null;
+  }
+
+  state.restartStep = `Waiting for ${install.name} to open…`;
+  const start = Date.now();
+  while (Date.now() - start < RESTART_TIMEOUT_MS) {
+    await sleep(1000);
+    const port = await findDiscordDebugPort();
+    if (port) {
+      state.restarted = true;
+      log(`${icon.ok()} ${install.name} is running in debug mode`);
+      return port;
+    }
+  }
+  state.error = `${install.name} restarted with the debug option, but its debug port never opened. `
+    + 'This Discord version may not support it.';
+  return null;
+}
+
+
+/** Wait for Enter (returns 'enter') or Q / Ctrl+C (returns 'quit'). */
+function waitForKey() {
+  return new Promise(resolve => {
+    const stdin = process.stdin;
+    stdin.setRawMode(true);
+    stdin.setEncoding('utf8');
+    stdin.resume();
+    const done = result => {
+      stdin.off('data', onData);
+      stdin.setRawMode(false);
+      stdin.pause();
+      resolve(result);
+    };
+    const onData = key => {
+      if (key === '\r' || key === '\n') done('enter');
+      else if (key === '\u0003' || key === 'q' || key === 'Q') done('quit');
+    };
+    stdin.on('data', onData);
+  });
+}
+
+
+/**
+ * On Windows the console window closes as soon as the program exits when it
+ * was started by double-clicking, so keep it open until the user presses Enter.
+ */
+function pauseBeforeExit() {
+  if (process.platform !== 'win32' || !process.stdin.isTTY) return Promise.resolve();
+  writeln(`  ${c.gray('Press Enter to close this window.')}`);
+  return new Promise(resolve => {
+    const stdin = process.stdin;
+    stdin.setRawMode(true);
+    stdin.resume();
+    stdin.once('data', () => { stdin.setRawMode(false); stdin.pause(); resolve(); });
+  });
+}
+
+
 process.on('exit', () => {
   try { if (inAlt) process.stdout.write('\x1b[?1049l\x1b[?25h'); } catch {}
 });
 
-main().catch(err => {
+main().then(pauseBeforeExit).then(() => process.exit(0)).catch(async err => {
   exitScreen([
     '',
     `  ${c.red('Fatal error:')} ${err.message}`,
     `  ${c.gray(err.stack)}`,
     '',
   ]);
+  await pauseBeforeExit();
   process.exit(1);
 });
