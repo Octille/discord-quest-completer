@@ -1,5 +1,5 @@
 import { spawn, execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
 
@@ -10,9 +10,14 @@ const DEBUG_ARG = `--remote-debugging-port=${DEBUG_PORT}`;
 
 function run(cmd, args) {
   return new Promise(resolve => {
-    execFile(cmd, args, { windowsHide: true }, (err, stdout) => {
-      resolve({ ok: !err, stdout: String(stdout || '') });
-    });
+    try {
+      execFile(cmd, args, { windowsHide: true }, (err, stdout, stderr) => {
+        const detail = String(stderr || '').trim() || err?.message || '';
+        resolve({ ok: !err, stdout: String(stdout || ''), error: err ? detail : '' });
+      });
+    } catch (e) {
+      resolve({ ok: false, stdout: '', error: e.message });
+    }
   });
 }
 
@@ -21,7 +26,9 @@ function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
 /**
  * Find an installed Discord client we know how to relaunch.
- * Returns { name, processNames, launch() } or null.
+ * Returns { name, processNames, launchers } or null. Each launcher is an async
+ * function that tries one way of starting Discord in debug mode and resolves
+ * to { ok, error }; callers try them in order until Discord is running.
  */
 export function findDiscordInstall() {
   if (process.platform === 'win32') {
@@ -32,15 +39,25 @@ export function findDiscordInstall() {
       { dir: 'DiscordCanary', exe: 'DiscordCanary.exe', name: 'Discord Canary' },
     ];
     for (const f of flavours) {
-      const updater = path.join(base, f.dir, 'Update.exe');
+      const installDir = path.join(base, f.dir);
+      const updater = path.join(installDir, 'Update.exe');
       if (!existsSync(updater)) continue;
       return {
         name: f.name,
         processNames: [f.exe],
-        launch: () => detached(updater, [
-          '--processStart', f.exe,
-          `--process-start-args=${DEBUG_ARG}`,
-        ]),
+        launchers: [
+          // 1. Start the newest installed app-x.y.z\Discord.exe directly.
+          async () => {
+            const exe = latestWindowsAppExe(installDir, f.exe);
+            if (!exe) return { ok: false, error: 'no app-* folder found' };
+            return startWindowsProcess(exe, [DEBUG_ARG]);
+          },
+          // 2. Go through Squirrel's Update.exe, like the Start menu shortcut does.
+          () => startWindowsProcess(updater, [
+            '--processStart', f.exe,
+            `--process-start-args=${DEBUG_ARG}`,
+          ]),
+        ],
       };
     }
     return null;
@@ -61,7 +78,7 @@ export function findDiscordInstall() {
           name: f.name,
           processNames: [f.proc],
           // -n forces a fresh instance so the args are actually applied.
-          launch: () => detached('open', ['-n', '-a', appPath, '--args', DEBUG_ARG]),
+          launchers: [() => run('open', ['-n', '-a', appPath, '--args', DEBUG_ARG])],
         };
       }
     }
@@ -76,7 +93,7 @@ export function findDiscordInstall() {
       return {
         name: 'Discord',
         processNames: ['Discord', 'DiscordPTB', 'DiscordCanary', 'discord'],
-        launch: () => detached(full, [DEBUG_ARG]),
+        launchers: [async () => detached(full, [DEBUG_ARG])],
       };
     }
   }
@@ -88,7 +105,7 @@ export function findDiscordInstall() {
     return {
       name: 'Discord (Flatpak)',
       processNames: ['Discord', 'discord'],
-      launch: () => detached('flatpak', ['run', 'com.discordapp.Discord', DEBUG_ARG]),
+      launchers: [async () => detached('flatpak', ['run', 'com.discordapp.Discord', DEBUG_ARG])],
     };
   }
   return null;
@@ -96,9 +113,49 @@ export function findDiscordInstall() {
 
 
 function detached(cmd, args) {
-  const child = spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true });
-  child.on('error', () => {});
-  child.unref();
+  try {
+    const child = spawn(cmd, args, { detached: true, stdio: 'ignore' });
+    child.on('error', () => {});
+    child.unref();
+    return { ok: true, error: '' };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+
+
+/** Newest %LOCALAPPDATA%\Discord\app-x.y.z\Discord.exe, or null. */
+function latestWindowsAppExe(installDir, exeName) {
+  let dirs;
+  try { dirs = readdirSync(installDir); } catch { return null; }
+  const versions = dirs
+    .filter(d => /^app-\d+(\.\d+)*$/.test(d))
+    .map(d => ({ d, v: d.slice(4).split('.').map(Number) }))
+    .sort((a, b) => {
+      for (let i = 0; i < Math.max(a.v.length, b.v.length); i++) {
+        const diff = (b.v[i] || 0) - (a.v[i] || 0);
+        if (diff) return diff;
+      }
+      return 0;
+    });
+  for (const { d } of versions) {
+    const exe = path.join(installDir, d, exeName);
+    if (existsSync(exe)) return exe;
+  }
+  return null;
+}
+
+
+/**
+ * Start a program on Windows with PowerShell's Start-Process. The new process
+ * is fully independent of this console, and launch errors are reported back.
+ */
+function startWindowsProcess(file, args) {
+  const q = s => "'" + s.replace(/'/g, "''") + "'";
+  const command = `Start-Process -FilePath ${q(file)} -ArgumentList ${args.map(q).join(',')}`;
+  return run('powershell.exe', [
+    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command,
+  ]);
 }
 
 
@@ -141,6 +198,16 @@ export async function closeDiscord(install) {
     for (const name of install.processNames) await run('pkill', ['-9', '-x', name]);
   }
   return waitForExit(install, 3000);
+}
+
+/** Wait until a Discord process shows up. */
+export async function waitForStart(install, timeoutMs) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    if (await isDiscordRunning(install)) return true;
+    await sleep(500);
+  }
+  return false;
 }
 
 async function waitForExit(install, timeoutMs) {

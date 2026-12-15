@@ -241,6 +241,7 @@ The terminal reads these updates and displays them in real time.
 |---|---|
 | `Discord debug port not found` | Run the tool from a terminal and press Enter when it offers to restart Discord, or launch Discord manually with `--remote-debugging-port=1337`. |
 | `...debug port never opened` | Discord restarted but ignored the debug option. Some newer Discord builds may not support it. |
+| `Could not reopen Discord automatically` | The tool closed Discord but couldn't start it again. Open Discord yourself, or use the manual PowerShell command in step 1. The activity log shows why each launch attempt failed. |
 | `Could not close Discord` | Quit Discord from the system tray (Windows) or menu bar (macOS) and run the tool again. |
 | `Could not find Discord renderer page` | Discord may still be starting. Wait a few seconds and try again. |
 | `Missing Discord internals: QuestsStore` | Discord may have updated its internal modules. Check for compatibility issues or report the problem. |

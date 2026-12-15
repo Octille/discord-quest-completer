@@ -17,14 +17,14 @@ import {
 
 import { buildPayload, POLL_EXPR, PROBE_EXPR } from './payload.js';
 
-import { findDiscordInstall, isDiscordRunning, closeDiscord } from './launcher.js';
+import { findDiscordInstall, isDiscordRunning, closeDiscord, waitForStart } from './launcher.js';
 
 
 const POLL_INTERVAL_MS  = 1200;
 const PROBE_TIMEOUT_MS  = 10_000;
 const QUEST_TIMEOUT_MS  = 22 * 60 * 1000;
 const RESTART_TIMEOUT_MS = 90_000;
-const VERSION = 'v1.1.0';
+const VERSION = 'v1.1.1';
 
 
 const state = {
@@ -650,10 +650,26 @@ async function offerRestart() {
 
   state.restartStep = `Starting ${install.name} in debug mode…`;
   log(`${icon.info()} Starting ${install.name} in debug mode`);
-  try {
-    install.launch();
-  } catch (e) {
-    state.error = `Could not start ${install.name}: ${e.message}`;
+
+  // Try each launch method until a Discord process actually appears.
+  let started = false;
+  for (let i = 0; i < install.launchers.length && !started; i++) {
+    let result;
+    try {
+      result = await install.launchers[i]();
+    } catch (e) {
+      result = { ok: false, error: e.message };
+    }
+    if (result?.ok) {
+      started = await waitForStart(install, 15_000);
+      if (!started) log(`${icon.warn()} ${install.name} didn't appear, trying another way`);
+    } else {
+      log(`${icon.warn()} Launch attempt failed: ${firstLine(result?.error) || 'unknown error'}`);
+    }
+  }
+  if (!started) {
+    state.error = `Could not reopen ${install.name} automatically. Open it yourself, `
+      + 'then start Discord in debug mode as shown in the README.';
     return null;
   }
 
@@ -671,6 +687,11 @@ async function offerRestart() {
   state.error = `${install.name} restarted with the debug option, but its debug port never opened. `
     + 'This Discord version may not support it.';
   return null;
+}
+
+
+function firstLine(text) {
+  return String(text || '').split(/\r?\n/).find(l => l.trim())?.trim().slice(0, 120) || '';
 }
 
 
