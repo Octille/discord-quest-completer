@@ -4,6 +4,8 @@ A small command-line tool that completes Discord's `PLAY_ON_DESKTOP` quests with
 
 It connects to Discord's built-in debugging interface and uses your existing Discord session to track quest progress. No browser, browser extension, or additional dependencies required.
 
+Standalone executables are available for Windows and macOS (Apple Silicon), so you don't need Node.js installed to use it.
+
 ## Example
 
 Here's what the tool looks like when running. It shows your Discord connection, active quests, completion progress, and recent activity.
@@ -39,9 +41,9 @@ The interface updates automatically while the tool is running. Completed quests 
 
 ## Requirements
 
-- Node.js 18 or newer
 - Discord desktop application (Windows, macOS, or Linux)
 - Discord running with the remote debugging port enabled
+- Node.js 18 or newer, **only** if you run from source (not needed for the standalone executables)
 
 ## Setup
 
@@ -109,31 +111,55 @@ For Flatpak:
 flatpak run com.discordapp.Discord --remote-debugging-port=1337
 ```
 
-### 2. Download the project
+### 2. Download and run
 
-Clone the repository or download and extract the source code.
+#### Option A: Standalone executable (recommended)
 
-Open a terminal in the project directory:
+Download the file for your system from the [latest release](https://github.com/Octille/discord-quest-completer/releases/latest):
+
+| Platform | File |
+|---|---|
+| Windows (x64) | `discord-quest.exe` |
+| macOS (Apple Silicon, M1 or newer) | `discord-quest-macos-arm64` |
+
+**Windows**
+
+Double-click `discord-quest.exe`, or run it from PowerShell or Command Prompt:
+
+```powershell
+.\discord-quest.exe
+```
+
+If Windows SmartScreen shows "Windows protected your PC", click **More info** → **Run anyway**. The executable isn't code-signed.
+
+**macOS**
+
+Open Terminal in the folder where you downloaded the file and run:
+
+```bash
+chmod +x discord-quest-macos-arm64
+xattr -d com.apple.quarantine discord-quest-macos-arm64
+./discord-quest-macos-arm64
+```
+
+The `xattr` command removes the quarantine flag macOS adds to downloaded files. Without it, Gatekeeper blocks the unsigned binary.
+
+#### Option B: Run from source
+
+Clone the repository or download and extract the source code, then open a terminal in the project directory:
 
 ```bash
 cd discord-quest-completer
-```
-
-### 3. Start the tool
-
-Run:
-
-```bash
 node src/index.js
 ```
 
-That's it. No `npm install` is required because the project has no external dependencies.
+No `npm install` is required because the project has no external dependencies.
 
 Keep Discord running while the tool is active.
 
 ## Optional: Install as a global command
 
-If you want to run the tool from any directory, you can link it globally:
+When running from source, if you want to run the tool from any directory, you can link it globally:
 
 ```bash
 npm link
@@ -143,6 +169,15 @@ After that, you can start it using:
 
 ```bash
 discord-quest
+```
+
+## Building the executables
+
+The standalone executables are built with [Deno](https://deno.com/)'s `deno compile`, which bundles the source and a runtime into a single file. Deno can cross-compile, so both builds can be produced from one machine:
+
+```bash
+deno compile --allow-net --allow-env --allow-sys --target x86_64-pc-windows-msvc -o dist/discord-quest.exe src/index.js
+deno compile --allow-net --allow-env --allow-sys --target aarch64-apple-darwin -o dist/discord-quest-macos-arm64 src/index.js
 ```
 
 ## How it works

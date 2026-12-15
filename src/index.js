@@ -322,10 +322,12 @@ async function main() {
     process.exit(0);
   });
 
-  process.on('SIGTERM', () => {
-    exitScreen(buildSummary());
-    process.exit(0);
-  });
+  if (process.platform !== 'win32') {
+    process.on('SIGTERM', () => {
+      exitScreen(buildSummary());
+      process.exit(0);
+    });
+  }
 
 
   state.phase = 'connecting';

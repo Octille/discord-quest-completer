@@ -1,7 +1,7 @@
 
-import * as http from 'http';
-import * as net  from 'net';
-import * as crypto from 'crypto';
+import * as http from 'node:http';
+import * as net  from 'node:net';
+import * as crypto from 'node:crypto';
 
 
 const CANDIDATE_PORTS = [1337, 1338, 1339, 8080, 9222, 9229];
