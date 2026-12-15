@@ -134,7 +134,7 @@ Download the file for your system from the [latest release](https://github.com/O
 | Platform | File |
 |---|---|
 | Windows (x64) | `discord-quest.exe` |
-| macOS (Apple Silicon, M1 or newer) | `discord-quest-macos-arm64` |
+| macOS (Apple Silicon, M1 or newer) | `discord-quest-macos-arm64.zip` |
 
 **Windows**
 
@@ -148,15 +148,23 @@ If Windows SmartScreen shows "Windows protected your PC", click **More info** â†
 
 **macOS**
 
-Open Terminal in the folder where you downloaded the file and run:
+1. Double-click `discord-quest-macos-arm64.zip` to unzip it. You get a **Discord Quest** folder.
+2. Double-click **Discord Quest.command** inside it. It opens in Terminal.
+
+The first time, macOS says the app "can't be opened" or "Apple could not verify" it, because the app isn't signed with an Apple developer certificate. To allow it:
+
+1. Click **Done** (or **OK**) on that message.
+2. Open **System Settings â†’ Privacy & Security**, scroll down and click **Open Anyway** next to "Discord Quest.command".
+3. Double-click **Discord Quest.command** again and confirm with **Open**.
+
+You only need to do this once. If you prefer Terminal, this does the same:
 
 ```bash
-chmod +x discord-quest-macos-arm64
-xattr -d com.apple.quarantine discord-quest-macos-arm64
-./discord-quest-macos-arm64
+xattr -dr com.apple.quarantine ~/Downloads/"Discord Quest"
+open ~/Downloads/"Discord Quest/Discord Quest.command"
 ```
 
-The `xattr` command removes the quarantine flag macOS adds to downloaded files. Without it, Gatekeeper blocks the unsigned binary.
+> Don't download a bare binary and double-click it: macOS opens files without an extension in TextEdit, which shows unreadable text. Always use the `.zip`.
 
 #### Option B: Run from source
 
@@ -192,6 +200,14 @@ The standalone executables are built with [Deno](https://deno.com/)'s `deno comp
 ```bash
 deno compile --allow-net --allow-env --allow-sys --allow-run --allow-read --target x86_64-pc-windows-msvc -o dist/discord-quest.exe src/index.js
 deno compile --allow-net --allow-env --allow-sys --allow-run --allow-read --target aarch64-apple-darwin -o dist/discord-quest-macos-arm64 src/index.js
+```
+
+The macOS build is shipped as a zip so the executable permission survives the download, and named `.command` so Finder opens it in Terminal:
+
+```bash
+mkdir -p "dist/Discord Quest"
+cp dist/discord-quest-macos-arm64 "dist/Discord Quest/Discord Quest.command"
+(cd dist && ditto -c -k --keepParent "Discord Quest" discord-quest-macos-arm64.zip)
 ```
 
 ## How it works
