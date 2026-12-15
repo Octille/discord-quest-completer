@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 
 import {
   ansi, c, cursor, write, writeln,

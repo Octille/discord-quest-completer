@@ -73,7 +73,7 @@ Option A: Edit your Discord shortcut (recommended).
 Example:
 
 ```text
-"C:\Users\YOU\AppData\Local\Discord\Update.exe" --processStart Discord.exe --remote-debugging-port=1337
+"C:\Users\YOU\AppData\Local\Discord\Update.exe" --processStart Discord.exe --process-start-args="--remote-debugging-port=1337"
 ```
 
 5. Click **Apply** and **OK**.
@@ -82,7 +82,7 @@ Example:
 Option B: Launch Discord through PowerShell.
 
 ```powershell
-& "$env:LOCALAPPDATA\Discord\Update.exe" --processStart Discord.exe --remote-debugging-port=1337
+& "$env:LOCALAPPDATA\Discord\Update.exe" --processStart Discord.exe --process-start-args="--remote-debugging-port=1337"
 ```
 
 **macOS**
@@ -116,7 +116,7 @@ Clone the repository or download and extract the source code.
 Open a terminal in the project directory:
 
 ```bash
-cd discord-quest-cli
+cd discord-quest-completer
 ```
 
 ### 3. Start the tool
